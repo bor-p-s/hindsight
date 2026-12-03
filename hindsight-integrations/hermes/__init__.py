@@ -25,6 +25,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional
 
 import agent.secret_scope as _secret_scope
@@ -2182,12 +2183,17 @@ class HindsightMemoryProvider(MemoryProvider):
                 continue
             if is_extra:
                 self._mark_bank_ok("recall", bank_id)
-            bank_results = resp.results or []
+            bank_results = [SimpleNamespace(**r) if isinstance(r, dict) else r for r in (resp.results or [])]
             if self._recall_min_scores:
                 bank_results = [r for r in bank_results if _clears_min_scores(r, self._recall_min_scores)]
             # Drop only what an earlier bank already returned; one bank's own answer passes
             # through untouched, so a single-bank recall is exactly the server's response.
             kept = [r for r in bank_results if getattr(r, "text", None) not in seen]
+            # Retain the actual request bank before merging responses; never infer it from
+            # the primary bank when a memory came from an extra bank. Presentation-only
+            # annotation bypasses SDK assignment validation without changing its wire schema.
+            for result in kept:
+                object.__setattr__(result, "_hindsight_bank_id", bank_id)
             results.extend(kept)
             seen.update(text for r in kept if (text := getattr(r, "text", None)))
         return results

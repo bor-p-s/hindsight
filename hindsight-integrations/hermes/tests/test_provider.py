@@ -189,7 +189,10 @@ def test_recall_tool_queries_the_bank_and_formats_results(provider):
     assert fake.recalls[0]["bank_id"] == "team"
     assert fake.recalls[0]["budget"] == "high"
     assert fake.recalls[0]["types"] == ["observation"]  # observation-only default
-    assert result["result"] == "1. fact one\n2. fact two"
+    assert result["result"].splitlines() == [
+        "1. fact one" + _UNKNOWN_DATES + _provenance("team"),
+        "2. fact two" + _UNKNOWN_DATES + _provenance("team"),
+    ]
     instance.shutdown()
 
 
@@ -235,7 +238,7 @@ def test_recall_min_scores_is_enforced_on_each_result_the_server_returns(provide
     results = [("kept", {"semantic": 0.7}), ("weak", {"semantic": 0.3}), ("other arm", {"semantic": None})]
     instance, fake = provider({"recall_min_scores": {"semantic": 0.5}}, client=FakeClient(recall_texts=results))
     result = json.loads(instance.handle_tool_call("hindsight_recall", {"query": "q"}))
-    assert result["result"] == "1. kept"
+    assert result["result"] == "1. kept" + _UNKNOWN_DATES + _provenance("hermes")
     assert fake.recalls[0]["min_scores"] == {"semantic": 0.5}
     instance.shutdown()
 
@@ -940,7 +943,7 @@ def test_reconnect_closes_the_client_it_replaces(provider, monkeypatch):
     monkeypatch.setattr(instance, "_new_embedded_client", lambda: fresh)
 
     result = json.loads(instance.handle_tool_call("hindsight_recall", {"query": "q"}))
-    assert result["result"] == "1. back"
+    assert result["result"] == "1. back" + _UNKNOWN_DATES + _provenance("hermes")
     assert Dead.closed
 
 
@@ -1292,6 +1295,12 @@ def test_retain_kanban_never_lets_sub_agents_write_automatically(provider):
 
 # -- recalled memory dates (#4697) --------------------------------------------
 
+_UNKNOWN_DATES = " (mentioned: unavailable) [occurred: unavailable]"
+
+
+def _provenance(bank: str = "unavailable") -> str:
+    return f" [bank: {bank}; id: unavailable; document: unavailable; source: unavailable]"
+
 
 def test_format_memory_shows_mentioned_and_occurred_in_the_given_timezone():
     from datetime import timedelta, timezone
@@ -1304,25 +1313,27 @@ def test_format_memory_shows_mentioned_and_occurred_in_the_given_timezone():
         occurred_end="2026-09-03T00:00:00+00:00",
     )
     assert plugin._format_memory(r, utc8) == (
-        "Quota depends on the plan (mentioned: 2026-10-19) [occurred: 2026-09-01 → 2026-09-03]"
+        "Quota depends on the plan (mentioned: 2026-10-19) [occurred: 2026-09-01 → 2026-09-03]" + _provenance()
     )
 
 
 def test_format_memory_handles_missing_partial_and_malformed_dates():
     ns = SimpleNamespace
     utc = __import__("datetime").timezone.utc
-    assert plugin._format_memory(ns(text="t"), utc) == "t"
-    assert plugin._format_memory(ns(text="t", mentioned_at="not a date", occurred_start=1700000000), utc) == "t"
+    assert plugin._format_memory(ns(text="t"), utc) == "t" + _UNKNOWN_DATES + _provenance()
+    assert plugin._format_memory(ns(text="t", mentioned_at="not a date", occurred_start=1700000000), utc) == (
+        "t" + _UNKNOWN_DATES + _provenance()
+    )
     assert (
         plugin._format_memory(ns(text="t", occurred_start="2026-09-01T00:00:00"), utc)
-        == "t [occurred from: 2026-09-01]"
+        == "t (mentioned: unavailable) [occurred from: 2026-09-01]" + _provenance()
     )
     assert (
         plugin._format_memory(ns(text="t", occurred_end="2026-09-01T00:00:00Z"), utc)
-        == "t [occurred until: 2026-09-01]"
+        == "t (mentioned: unavailable) [occurred until: 2026-09-01]" + _provenance()
     )
     same = ns(text="t", occurred_start="2026-09-01T10:00:00Z", occurred_end="2026-09-01T12:00:00Z")
-    assert plugin._format_memory(same, utc) == "t [occurred: 2026-09-01]"
+    assert plugin._format_memory(same, utc) == "t (mentioned: unavailable) [occurred: 2026-09-01]" + _provenance()
 
 
 class _DatedClient(FakeClient):
@@ -1336,8 +1347,9 @@ class _DatedClient(FakeClient):
 def test_auto_recall_and_recall_tool_both_show_dates(provider):
     instance, _ = provider(client=_DatedClient())
     text, count = instance._do_recall("what car")
-    assert count == 1 and text == "- Alice drives a Subaru (mentioned: 2026-10-18)"
-    assert instance._tool_recall({"query": "what car"}) == "1. Alice drives a Subaru (mentioned: 2026-10-18)"
+    expected = "Alice drives a Subaru (mentioned: 2026-10-18) [occurred: unavailable]" + _provenance("hermes")
+    assert count == 1 and text == "- " + expected
+    assert instance._tool_recall({"query": "what car"}) == "1. " + expected
 
 
 # -- recall_query_strip_patterns (#5639) --------------------------------------

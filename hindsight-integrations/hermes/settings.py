@@ -135,10 +135,12 @@ def _format_memory(result: Any, tz: tzinfo | None = None) -> str:
     ``mentioned`` is when the fact was stated; ``occurred`` is when the event itself happened, which
     is what dates the claim (a fact new to the bank can describe an old state). Same shape as the
     OpenClaw plugin's ``formatMemories``; each bound can be missing, so each case reads plainly."""
-    text = getattr(result, "text", "") or ""
-    mentioned = _local_date(getattr(result, "mentioned_at", None), tz)
-    start = _local_date(getattr(result, "occurred_start", None), tz)
-    end = _local_date(getattr(result, "occurred_end", None), tz)
+    # SDK objects and serialized responses share this presentation boundary.
+    fields = result if isinstance(result, dict) else vars(result)
+    text = fields.get("text") or ""
+    mentioned = _local_date(fields.get("mentioned_at"), tz)
+    start = _local_date(fields.get("occurred_start"), tz)
+    end = _local_date(fields.get("occurred_end"), tz)
     if start and end:
         occurred = f" [occurred: {start}]" if start == end else f" [occurred: {start} → {end}]"
     elif start:
@@ -146,8 +148,20 @@ def _format_memory(result: Any, tz: tzinfo | None = None) -> str:
     elif end:
         occurred = f" [occurred until: {end}]"
     else:
-        occurred = ""
-    return f"{text}{f' (mentioned: {mentioned})' if mentioned else ''}{occurred}"
+        occurred = " [occurred: unavailable]"
+    # Only identifier-shaped values, never a metadata dump or credential-bearing URL.
+    metadata = fields.get("metadata") or {}
+    labels = (
+        ("bank", fields.get("_hindsight_bank_id") or fields.get("bank_id")),
+        ("id", fields.get("id")),
+        ("document", fields.get("document_id")),
+        ("source", metadata.get("source") if isinstance(metadata, dict) else None),
+    )
+    provenance = "; ".join(
+        f"{key}: {value if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_.:-]{1,200}', value) else 'unavailable'}"
+        for key, value in labels
+    )
+    return f"{text} (mentioned: {mentioned or 'unavailable'}){occurred} [{provenance}]"
 
 
 def _compile_line_patterns(value: Any) -> list[re.Pattern[str]]:
