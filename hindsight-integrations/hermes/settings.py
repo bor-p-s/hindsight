@@ -12,6 +12,7 @@ import tomllib
 from dataclasses import dataclass
 from datetime import datetime, timezone, tzinfo
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, List
 
 # Log under the plugin package's own logger name (loader-path independent).
@@ -133,14 +134,14 @@ def _format_memory(result: Any, tz: tzinfo | None = None) -> str:
     """One recalled memory with its dates, so the model can tell an old fact from a fresh one (#4697).
 
     ``mentioned`` is when the fact was stated; ``occurred`` is when the event itself happened, which
-    is what dates the claim (a fact new to the bank can describe an old state). Same shape as the
-    OpenClaw plugin's ``formatMemories``; each bound can be missing, so each case reads plainly."""
+    is what dates the claim (a fact new to the bank can describe an old state). Each bound can be
+    missing; unavailable dates and provenance identifiers are labeled explicitly."""
     # SDK objects and serialized responses share this presentation boundary.
-    fields = result if isinstance(result, dict) else vars(result)
-    text = fields.get("text") or ""
-    mentioned = _local_date(fields.get("mentioned_at"), tz)
-    start = _local_date(fields.get("occurred_start"), tz)
-    end = _local_date(fields.get("occurred_end"), tz)
+    result = SimpleNamespace(**result) if isinstance(result, dict) else result
+    text = getattr(result, "text", "") or ""
+    mentioned = _local_date(getattr(result, "mentioned_at", None), tz)
+    start = _local_date(getattr(result, "occurred_start", None), tz)
+    end = _local_date(getattr(result, "occurred_end", None), tz)
     if start and end:
         occurred = f" [occurred: {start}]" if start == end else f" [occurred: {start} → {end}]"
     elif start:
@@ -150,11 +151,11 @@ def _format_memory(result: Any, tz: tzinfo | None = None) -> str:
     else:
         occurred = " [occurred: unavailable]"
     # Only identifier-shaped values, never a metadata dump or credential-bearing URL.
-    metadata = fields.get("metadata") or {}
+    metadata = getattr(result, "metadata", None) or {}
     labels = (
-        ("bank", fields.get("_hindsight_bank_id") or fields.get("bank_id")),
-        ("id", fields.get("id")),
-        ("document", fields.get("document_id")),
+        ("bank", getattr(result, "_hindsight_bank_id", None) or getattr(result, "bank_id", None)),
+        ("id", getattr(result, "id", None)),
+        ("document", getattr(result, "document_id", None)),
         ("source", metadata.get("source") if isinstance(metadata, dict) else None),
     )
     provenance = "; ".join(
